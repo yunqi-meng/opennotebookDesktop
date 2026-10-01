@@ -1,0 +1,26 @@
+# === 便携运行时与用户数据（本地组装，体积 >1.3 GB，不入仓库）===
+OpenNotebook/runtime/
+OpenNotebook/data/
+OpenNotebook/app/data/
+
+# === 应用内更新器的本地沙箱 / 备份 ===
+_update_sandbox/
+
+# === Node / Next.js ===
+**/node_modules/
+**/.next/
+**/out/
+**/test-results/
+
+# === Python ===
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# === 日志与敏感环境变量 ===
+*.log
+*.log.old
+.env
