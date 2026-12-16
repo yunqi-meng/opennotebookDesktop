@@ -37,6 +37,7 @@
     │   ├── portable_worker.py     # surreal-commands worker 便携入口
     │   ├── api/ open_notebook/ …  # 应用代码（与源码树保持同步）
     │   └── version.txt
+    ├── models/                    # 内置中文嵌入模型和分词器，分发时请保留
     ├── web/                       # 历史静态资源，当前版本不加载
     ├── .env.example
     ├── Stop OpenNotebook.bat      # 兜底：强制结束全部进程
@@ -56,6 +57,14 @@
 3. 关闭窗口即完全退出；所有数据在 `data\` 目录，备份该目录即可
 
 要求：Windows 10/11（自带 WebView2 Runtime；Windows 11 默认预装）。
+
+## 内置中文嵌入模型
+
+桌面版自带 [BGE-small-zh-v1.5](OpenNotebook/models/bge-small-zh-v1.5/README.md) 量化模型（约 24 MB）。模型和分词器随项目一起分发，CPU 在本地生成 512 维向量，无需 Ollama、API Key 或单独下载。首次启动时，若没有设置默认嵌入模型且数据库中没有旧向量，应用会自动选用它。新笔记可直接使用语义搜索，文档导入时请开启向量化。
+
+在「管理 → 模型」中可以查看或更换默认嵌入模型。已有默认设置会保留。如果已有向量却没有默认模型，请确认原模型，切换后重建索引。聊天、摘要和问答仍需单独设置语言模型。离线嵌入不影响其他已配置的云服务。
+
+开发者可在根目录运行 `OpenNotebook\runtime\python\python.exe -X utf8 tests\desktop_embeddings.py`，使用临时内存数据库验证自动配置、后台向量化和语义搜索。
 
 ## 自行组装便携包（开发者）
 

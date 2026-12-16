@@ -267,6 +267,13 @@ async def lifespan(app: FastAPI):
         # Fail fast - don't start the API with an outdated database schema
         raise RuntimeError(f"Failed to run database migrations: {str(e)}") from e
 
+    try:
+        from portable_embedding import register_local_embedding
+
+        await register_local_embedding()
+    except Exception:
+        logger.exception("Bundled embeddings unavailable. Other providers remain usable.")
+
     logger.success("API initialization completed successfully")
 
     # Yield control to the application

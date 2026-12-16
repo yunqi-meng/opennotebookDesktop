@@ -48,7 +48,22 @@ def build(runtime):
                     "--output-file", deps, "--quiet"], cwd=SOURCE, check=True)
     install = [uv, "pip", "install", "--python", "3.12", "--target", packages, "--link-mode", "copy"]
     subprocess.run([*install, "--no-deps", "-r", deps], check=True)
-    subprocess.run([*install, "pywebview==6.2.1", "pythonnet==3.2.1", "pip"], check=True)
+    subprocess.run([*install, "pywebview==6.2.1", "pythonnet==3.2.1", "onnxruntime==1.32.0", "pip"], check=True)
+    # Cache upstream's token counter at build time for offline first use.
+    subprocess.run(
+        [py / "python.exe", "-X", "utf8", "-c",
+         "import tiktoken; tiktoken.get_encoding('o200k_base')"],
+        env=dict(os.environ, TIKTOKEN_CACHE_DIR=str(runtime / "tiktoken-cache")),
+        check=True,
+    )
+    subprocess.run(
+        [py / "python.exe", "-X", "utf8", "-c",
+         "import sys; sys.path.insert(0, sys.argv[1]); "
+         "from portable_embedding import LocalEmbedding; "
+         "assert len(LocalEmbedding().embed(['test'])[0]) == 512",
+         TARGET.parent / "app"],
+        check=True,
+    )
     shutil.copy2(next((packages / "imageio_ffmpeg/binaries").glob("ffmpeg*.exe")), runtime / "ffmpeg.exe")
     shutil.copytree(npm, runtime / "node/node_modules/npm")
     shutil.copy2(node, runtime / "node/node.exe")
@@ -62,7 +77,7 @@ def build(runtime):
     shutil.copytree(WEB / "public", out / "public", dirs_exist_ok=True)
     if not (out / "server.js").is_file():
         raise RuntimeError("Missing standalone/server.js. Check Next.js workspace root.")
-    subprocess.run([py / "python.exe", "-X", "utf8", "-c", "import webview, clr, uvicorn"], check=True)
+    subprocess.run([py / "python.exe", "-X", "utf8", "-c", "import webview, clr, uvicorn, onnxruntime, tokenizers"], check=True)
 
 
 if __name__ == "__main__":

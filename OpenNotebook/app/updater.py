@@ -108,6 +108,35 @@ PATCH_DATA_FOLDER = {
 }
 
 
+# The desktop extension lives next to the launcher, outside replaced folders.
+PATCH_EMBEDDINGS = [
+    {
+        "file": "api/main.py",
+        "anchor": '    logger.success("API initialization completed successfully")',
+        "replace": """    try:
+        from portable_embedding import register_local_embedding
+
+        await register_local_embedding()
+    except Exception:
+        logger.exception("Bundled embeddings unavailable. Other providers remain usable.")
+
+    logger.success("API initialization completed successfully")""",
+    },
+    {
+        "file": "open_notebook/ai/models.py",
+        "anchor": "        # Build config from credential if linked, otherwise fall back to env vars",
+        "replace": """        if model.type == "embedding" and model.provider == "builtin":
+            from portable_embedding import NAME, LocalEmbedding
+
+            if model.name != NAME:
+                raise ConfigurationError(f"Unknown bundled model: {model.name}")
+            return LocalEmbedding(model_name=NAME)
+
+        # Build config from credential if linked, otherwise fall back to env vars""",
+    },
+]
+
+
 def _log_line(message: str) -> None:
     try:
         UPDATE_DIR.mkdir(parents=True, exist_ok=True)
@@ -617,6 +646,8 @@ def stage_update(info: dict, log) -> None:
             shutil.copy2(s, staged_app / item)
     _apply_patch(staged_app, PATCH_DATA_FOLDER, log)
     _patch_audio_uris(staged_app, log)
+    for patch in PATCH_EMBEDDINGS:
+        _apply_patch(staged_app, patch, log)
 
     log("从 uv.lock 生成本平台依赖清单…")
     lock_lines, fallback_deps = _lock_requirements(src / "uv.lock", src / "pyproject.toml")

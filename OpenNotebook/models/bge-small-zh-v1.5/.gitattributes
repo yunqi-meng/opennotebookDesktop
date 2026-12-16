@@ -1,0 +1,2 @@
+model_quantized.onnx binary
+tokenizer.json -text

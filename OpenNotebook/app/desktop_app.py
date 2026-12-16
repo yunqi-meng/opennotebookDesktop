@@ -131,6 +131,8 @@ def configure_env() -> None:
     os.environ.setdefault("SURREAL_DATABASE", "open_notebook")
     os.environ["SURREAL_EXPERIMENTAL_GRAPHQL"] = "true"
     os.environ["OPEN_NOTEBOOK_DATA_FOLDER"] = str(DATA)
+    if (RUNTIME / "tiktoken-cache").is_dir():
+        os.environ.setdefault("TIKTOKEN_CACHE_DIR", str(RUNTIME / "tiktoken-cache"))
     os.environ["ON_APP"] = str(APP_DIR)
     os.environ.setdefault("OPEN_NOTEBOOK_WORKER_MAX_TASKS", "5")
     os.environ["API_RELOAD"] = "false"

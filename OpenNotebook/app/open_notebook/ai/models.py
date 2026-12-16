@@ -220,6 +220,13 @@ class ModelManager:
         ]:
             raise ConfigurationError(f"Invalid model type: {model.type}")
 
+        if model.type == "embedding" and model.provider == "builtin":
+            from portable_embedding import NAME, LocalEmbedding
+
+            if model.name != NAME:
+                raise ConfigurationError(f"Unknown bundled model: {model.name}")
+            return LocalEmbedding(model_name=NAME)
+
         # Build config from credential if linked, otherwise fall back to env vars
         config: dict = {}
         if model.credential:

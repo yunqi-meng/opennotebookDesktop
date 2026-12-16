@@ -34,6 +34,9 @@ CONFIGURE
 - Copy ".env.example" to ".env" and edit:
   - OPEN_NOTEBOOK_ENCRYPTION_KEY  (recommended: your own secret)
   - OPEN_NOTEBOOK_PASSWORD        (optional password protection)
+- A local Chinese embedding model (bge-small-zh-v1.5) is bundled.
+  It is selected automatically if no default or existing vectors are present.
+  Chat and summaries still need a language model.
 - AI provider keys are configured inside the app: Manage -> Models
 
 FOLDERS
@@ -43,6 +46,7 @@ FOLDERS
                       SurrealDB, ffmpeg, Node.js (runtime\node),
                       frontend (runtime\frontend, updater-managed),
                       pywebview (do not modify)
+- models\            Offline embeddings and tokenizer (keep this folder)
 - app\               application code + desktop_app.py launcher
                       updater.py = the in-app updater (do not modify)
 - web\               Legacy static files, unused by the current UI.
