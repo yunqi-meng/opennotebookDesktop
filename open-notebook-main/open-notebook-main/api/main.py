@@ -3,8 +3,6 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-from pathlib import Path
-
 # Keep the internal SurrealDB websocket out of any configured HTTP proxy
 # (issue #1160). Must run after load_dotenv() (so a proxy set in .env is
 # already visible) and before the DB is touched.
@@ -12,17 +10,27 @@ from open_notebook.utils.proxy import ensure_internal_no_proxy
 
 ensure_internal_no_proxy()
 
+# The job queue (surreal-commands) must use the same namespace and database
+# as Open Notebook, defaults included (#1466).
+from open_notebook.database.repository import apply_database_defaults
+
+apply_database_defaults()
+
 import asyncio
 import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from loguru import logger
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from api.auth import PasswordAuthMiddleware
+from api.cors import (
+    LOCALHOST_ORIGIN_REGEX,
+    SameHostCORSMiddleware,
+    is_allowed_by_default_policy,
+)
 from api.middleware import MaxBodySizeMiddleware, get_max_upload_size_bytes
 from api.routers import (
     auth,
@@ -52,6 +60,7 @@ from open_notebook.database.async_migrate import AsyncMigrationManager
 from open_notebook.exceptions import (
     AuthenticationError,
     ConfigurationError,
+    ConflictError,
     ExternalServiceError,
     InvalidInputError,
     NetworkError,
@@ -60,7 +69,7 @@ from open_notebook.exceptions import (
     RateLimitError,
     UnsupportedTypeException,
 )
-from open_notebook.utils.encryption import get_secret_from_env
+from open_notebook.utils.encryption import DEFAULT_ENCRYPTION_KEY, get_secret_from_env
 
 
 def _parse_cors_origins(raw: str) -> list[str]:
@@ -71,15 +80,38 @@ def _parse_cors_origins(raw: str) -> list[str]:
     return [origin.strip() for origin in value.split(",") if origin.strip()]
 
 
-# Parsed once at module load; CORS_ORIGINS changes require a restart.
-_cors_origins_raw = os.getenv("CORS_ORIGINS")
-CORS_ALLOWED_ORIGINS = _parse_cors_origins(_cors_origins_raw or "*")
-CORS_IS_DEFAULT_WILDCARD = _cors_origins_raw is None
+def _uses_same_host_cors(cors_origins_raw: str | None, password_set: bool) -> bool:
+    """Whether the default CORS policy is limited to localhost and same-host origins.
+
+    Without a password the API has no authentication, so the default wildcard
+    would let any web page the user visits call it through their browser and
+    read the answers. In that case, and only while CORS_ORIGINS is unset (or
+    blank), the default admits browser origins on this machine and origins on
+    the same host the browser used to reach the API, which is where the UI
+    lives. An explicit CORS_ORIGINS (including "*") is the operator's choice
+    and is kept.
+    """
+    return not (cors_origins_raw or "").strip() and not password_set
+
+
+# Parsed once at module load; CORS_ORIGINS and OPEN_NOTEBOOK_PASSWORD changes
+# require a restart. A blank CORS_ORIGINS counts as unset.
+_cors_origins_raw = (os.getenv("CORS_ORIGINS") or "").strip() or None
+CORS_SAME_HOST_ONLY = _uses_same_host_cors(
+    _cors_origins_raw, bool(get_secret_from_env("OPEN_NOTEBOOK_PASSWORD"))
+)
+CORS_ALLOWED_ORIGINS = (
+    [] if CORS_SAME_HOST_ONLY else _parse_cors_origins(_cors_origins_raw or "*")
+)
+CORS_ALLOWED_ORIGIN_REGEX = LOCALHOST_ORIGIN_REGEX if CORS_SAME_HOST_ONLY else None
+CORS_IS_DEFAULT_WILDCARD = _cors_origins_raw is None and not CORS_SAME_HOST_ONLY
 # Keyed on the parsed list, not on whether the env var was set: an operator
 # who explicitly sets CORS_ORIGINS=* must get the same wildcard treatment as
 # the default, or credentials would combine with a wildcard origin - the
-# exact reflect-any-Origin behavior this flag exists to prevent.
-CORS_ALLOW_CREDENTIALS = "*" not in CORS_ALLOWED_ORIGINS
+# exact reflect-any-Origin behavior this flag exists to prevent. The
+# same-host default doesn't grant credentials either: the frontend never
+# sends credentialed requests, so there is nothing to allow.
+CORS_ALLOW_CREDENTIALS = "*" not in CORS_ALLOWED_ORIGINS and not CORS_SAME_HOST_ONLY
 
 # Parsed once at module load; OPEN_NOTEBOOK_MAX_UPLOAD_SIZE_MB changes require a restart.
 MAX_UPLOAD_SIZE_BYTES = get_max_upload_size_bytes()
@@ -114,7 +146,14 @@ def _cors_headers(request: Request) -> dict[str, str]:
     if CORS_ALLOW_CREDENTIALS:
         headers["Access-Control-Allow-Credentials"] = "true"
 
-    if origin and ("*" in CORS_ALLOWED_ORIGINS or origin in CORS_ALLOWED_ORIGINS):
+    if origin and (
+        "*" in CORS_ALLOWED_ORIGINS
+        or origin in CORS_ALLOWED_ORIGINS
+        or (
+            CORS_SAME_HOST_ONLY
+            and is_allowed_by_default_policy(origin, request.headers.get("host"))
+        )
+    ):
         headers["Access-Control-Allow-Origin"] = origin
         headers["Vary"] = "Origin"
 
@@ -192,11 +231,30 @@ async def lifespan(app: FastAPI):
     logger.info("Starting API initialization...")
 
     # Security check: Encryption key
-    if not get_secret_from_env("OPEN_NOTEBOOK_ENCRYPTION_KEY"):
+    encryption_key = get_secret_from_env("OPEN_NOTEBOOK_ENCRYPTION_KEY")
+    if not encryption_key:
         logger.warning(
             "OPEN_NOTEBOOK_ENCRYPTION_KEY not set. "
             "API key encryption will fail until this is configured. "
             "Set OPEN_NOTEBOOK_ENCRYPTION_KEY to any secret string."
+        )
+    elif encryption_key == DEFAULT_ENCRYPTION_KEY:
+        logger.warning(
+            "OPEN_NOTEBOOK_ENCRYPTION_KEY is using the public example value. "
+            "Generate a private key before storing provider credentials. "
+            "Changing the key makes existing stored credentials unreadable; "
+            "re-create provider configurations after changing it."
+        )
+
+    # Security check: Password. Auth is off without it, which is fine on your
+    # own machine but not on anything reachable from a network.
+    if not get_secret_from_env("OPEN_NOTEBOOK_PASSWORD"):
+        logger.warning(
+            "OPEN_NOTEBOOK_PASSWORD not set. Authentication is disabled: anyone "
+            "who can reach the API or the UI can use the app and its stored "
+            "provider keys. Set OPEN_NOTEBOOK_PASSWORD for any deployment "
+            "reachable from another machine, or bind the published ports to "
+            "127.0.0.1."
         )
 
     # Run database migrations
@@ -224,7 +282,15 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-if CORS_IS_DEFAULT_WILDCARD:
+if CORS_SAME_HOST_ONLY:
+    logger.warning(
+        "OPEN_NOTEBOOK_PASSWORD and CORS_ORIGINS are not set — the API accepts "
+        "browser cross-origin requests only from localhost and from pages on "
+        "the same host the API is reached at. If the UI and the API are served "
+        "from different host names (for example behind a reverse proxy), set "
+        "OPEN_NOTEBOOK_PASSWORD or list the UI origin in CORS_ORIGINS."
+    )
+elif CORS_IS_DEFAULT_WILDCARD:
     logger.warning(
         "CORS_ORIGINS is not set — API accepts cross-origin requests from any "
         "origin (default: '*'). For production deployments, set CORS_ORIGINS to "
@@ -271,8 +337,10 @@ app.add_middleware(MaxBodySizeMiddleware, max_body_size=MAX_UPLOAD_SIZE_BYTES)
 # case. Once an operator explicitly scopes CORS_ORIGINS to real origins,
 # credentialed cross-origin requests to those origins are safe to allow.
 app.add_middleware(
-    CORSMiddleware,
+    SameHostCORSMiddleware,
+    allow_same_host=CORS_SAME_HOST_ONLY,
     allow_origins=CORS_ALLOWED_ORIGINS,
+    allow_origin_regex=CORS_ALLOWED_ORIGIN_REGEX,
     allow_credentials=CORS_ALLOW_CREDENTIALS,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -311,6 +379,15 @@ async def not_found_error_handler(request: Request, exc: NotFoundError):
 async def invalid_input_error_handler(request: Request, exc: InvalidInputError):
     return JSONResponse(
         status_code=400,
+        content={"detail": str(exc)},
+        headers=_cors_headers(request),
+    )
+
+
+@app.exception_handler(ConflictError)
+async def conflict_error_handler(request: Request, exc: ConflictError):
+    return JSONResponse(
+        status_code=409,
         content={"detail": str(exc)},
         headers=_cors_headers(request),
     )
@@ -408,61 +485,11 @@ app.include_router(capabilities.router, prefix="/api", tags=["capabilities"])
 app.include_router(languages.router, prefix="/api", tags=["languages"])
 
 
+@app.get("/")
+async def root():
+    return {"message": "Open Notebook API is running"}
+
+
 @app.get("/health")
 async def health():
     return {"status": "healthy"}
-
-
-# Same-origin runtime config the statically-exported frontend probes on boot
-# (frontend/src/lib/config.ts STEP 1). In Docker this was a Next.js route
-# handler; with the export served by FastAPI the contract lives here. An empty
-# apiUrl means "use relative/same-origin URLs".
-@app.get("/config")
-async def frontend_runtime_config():
-    return {"apiUrl": ""}
-
-
-# Serve the statically-exported frontend (Next.js `output: "export"` build).
-# Portable layout: <root>/app/api/main.py and <root>/web  -> three parents up.
-# A dev-repo checkout without a web build silently runs API-only.
-# Must stay registered AFTER all /api routers so API routes match first.
-_WEB_DIR = Path(__file__).resolve().parent.parent.parent / "web"
-if _WEB_DIR.is_dir() and (_WEB_DIR / "index.html").is_file():
-    from fastapi.staticfiles import StaticFiles
-    from fastapi.responses import FileResponse
-
-    # Next 16 static export stores per-page RSC payloads as nested
-    #   <route>/__next.<enc>/<segments>/__PAGE__.txt
-    # while the client router requests a flat dotted form
-    #   <route>/__next.<enc>.<segments>.__PAGE__.txt
-    # A plain static server 404s every client navigation prefetch; rewrite the
-    # flat request back to the on-disk nested file when it exists.
-    @app.middleware("http")
-    async def _rsc_flat_page_payload(request: Request, call_next):
-        path = request.url.path
-        name = path.rsplit("/", 1)[-1]
-        if name.startswith("__next.") and name.endswith(".__PAGE__.txt"):
-            prefix = path[1 : path.rfind("/")]
-            middle = name[len("__next.") : -len(".__PAGE__.txt")]
-            parts = middle.split(".")
-            if (
-                len(parts) >= 2
-                and ".." not in parts
-                and prefix
-                and ".." not in prefix.split("/")
-            ):
-                rel = (
-                    f"{prefix}/__next.{parts[0]}/"
-                    f"{'/'.join(parts[1:])}/__PAGE__.txt"
-                )
-                candidate = _WEB_DIR / rel
-                if candidate.is_file():
-                    return FileResponse(
-                        str(candidate), media_type="text/plain; charset=utf-8"
-                    )
-        return await call_next(request)
-
-    app.mount("/", StaticFiles(directory=str(_WEB_DIR), html=True), name="web")
-    logger.info(f"Serving static frontend from {_WEB_DIR}")
-else:
-    logger.info(f"No static frontend at {_WEB_DIR} — API-only mode")

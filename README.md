@@ -2,8 +2,8 @@
 
 基于 [lfnovo/open-notebook](https://github.com/lfnovo/open-notebook)（开源版 NotebookLM 替代品）改造的 **Windows 便携桌面应用**：双击一个 exe 即打开独立原生窗口，不依赖浏览器、无需安装、不写注册表，所有数据保存在程序目录内，可放 U 盘随身携带。
 
-- 应用版本：`1.14.0`（与官方仓库同步，支持应用内更新）
-- 技术栈：FastAPI + Next.js（静态导出）+ SurrealDB，桌面壳使用 pywebview + 系统 WebView2
+- 应用版本：[`1.16.0+git.214788ab6673`](https://github.com/lfnovo/open-notebook/commit/214788ab66734d9e17d30a3a6c851472eaf0b382)（2026-12-16 同步上游 main，包含正式版之后的修复）
+- 技术栈：FastAPI + Next.js（standalone）+ SurrealDB，桌面壳使用 pywebview + 系统 WebView2
 - 许可证：MIT（继承上游，见 [LICENSE](open-notebook-main/open-notebook-main/LICENSE)）
 
 ---
@@ -11,9 +11,9 @@
 ## 功能特性
 
 - **原生桌面窗口**：pywebview 承载系统 WebView2，无地址栏/标签页，独立任务栏图标，可固定任务栏
-- **真正绿色便携**：embeddable Python + SurrealDB + ffmpeg 全部内置；解压即用、删目录即卸载
+- **真正绿色便携**：embeddable Python + SurrealDB + Node.js + ffmpeg 全部内置；解压即用、删目录即卸载
 - **单 exe 入口**：`OpenNotebook.exe` 启动，无控制台黑框；单实例运行（再次启动只激活已有窗口）
-- **一键编排**：自动拉起 SurrealDB → API（含数据库迁移）→ 后台任务 worker，关窗即全部退出，端口自动释放
+- **一键编排**：自动拉起 SurrealDB → API（含数据库迁移）→ 后台任务 worker → Next.js，关窗即全部退出，端口自动释放
 - **全功能可用**：来源采集（文件上传/URL/YouTube 等）、笔记本、RAG 问答与搜索、播客生成、内容转换
 - **应用内更新**：内置更新器（`app/updater.py`），可直接拉取官方仓库升级，数据目录不被触碰，支持回滚
 - **数据本地化**：数据库、上传文件、播客、登录态（WebView2 profile）全部在 `data\` 目录
@@ -24,8 +24,8 @@
 .
 ├── open-notebook-main/
 │   └── open-notebook-main/        # 官方源码（含桌面化改造）
-│       ├── api/                   # 后端：静态前端托管、/config、RSC 路径 rewrite
-│       ├── frontend/              # 前端（output: "export" 静态导出；产物在 out/）
+│       ├── api/                   # 后端：FastAPI 后端
+│       ├── frontend/              # 前端（Next.js 独立服务）
 │       ├── open_notebook/         # 核心库
 │       ├── commands/ prompts/     # 后台命令与提示词
 │       └── ...
@@ -37,13 +37,13 @@
     │   ├── portable_worker.py     # surreal-commands worker 便携入口
     │   ├── api/ open_notebook/ …  # 应用代码（与源码树保持同步）
     │   └── version.txt
-    ├── web/                       # 前端静态导出产物（npm run build 后复制）
+    ├── web/                       # 历史静态资源，当前版本不加载
     ├── .env.example
     ├── Stop OpenNotebook.bat      # 兜底：强制结束全部进程
     ├── 创建桌面快捷方式.bat / .ps1
     └── README.txt                 # 终端用户使用说明
     # 以下目录本地组装，已被 .gitignore 排除：
-    # runtime/   embeddable Python、surreal.exe、ffmpeg.exe、图标（约 1.2 GB）
+    # runtime/   Python、SurrealDB、ffmpeg、Node.js、npm、前端和图标
     # data/      数据库、上传、播客、日志、WebView2 登录态（运行时生成）
 ```
 
@@ -59,26 +59,21 @@
 
 ## 自行组装便携包（开发者）
 
-仓库不含 1 GB+ 的二进制运行时，按下列步骤组装：
+在 Windows x64 上安装 Python 3.12、uv 和带 npm 的 Node.js（建议 24 LTS）。在仓库根目录运行以下命令。
 
-1. **运行时组件**，放入 `OpenNotebook\runtime\`：
-   - [embeddable Python 3.12](https://www.python.org/downloads/windows/)（解压到 `runtime\python\`，编辑 `python312._pth` 加入 `Lib\site-packages` 与 `..\..\app`）
-   - 依赖：`pip install` 项目依赖 + `pywebview pythonnet`，装入 `runtime\python\Lib\site-packages`
-   - [SurrealDB](https://surrealdb.com/install) 的 `surreal.exe`
-   - [ffmpeg](https://ffmpeg.org/download.html) 的 `ffmpeg.exe` / `ffprobe.exe`（也可仅放 ffmpeg）
-   - `pythonw.exe` 复制一份命名为 `OpenNotebook.exe`（使任务管理器进程名统一）
-2. **前端**：在 `open-notebook-main/open-notebook-main/frontend/` 执行
-   `npm ci && npm run build`，将 `out\` 内容复制到 `OpenNotebook\web\`
-3. **启动器**：用系统自带 .NET Framework 的 csc 编译一个 winexe 启动器
-   （启动 `runtime\python\OpenNotebook.exe app\desktop_app.py`，内嵌 `runtime\opennotebook.ico`），
-   输出为 `OpenNotebook\OpenNotebook.exe`
-4. 首次运行会自动创建 `data\` 并完成数据库迁移
+```powershell
+py -3.12 build_portable.py
+.\OpenNotebook\OpenNotebook.exe
+```
 
-## 桌面化改造要点（相对官方源码）
+脚本校验 Python 和 SurrealDB 下载文件的 SHA-256，按 uv.lock 安装依赖，执行 npm ci 和生产构建，成功后将运行时放入 `OpenNotebook/runtime`。已有 runtime 时脚本会停止。重新组装前请退出应用并将原 runtime 移到备份位置。运行时和个人数据均不提交到 Git。
 
-- 前端：`next.config.ts` 改为 `output: "export"` 纯静态导出，删除 SSE 代理等仅 Node 可用的 route，动态路由改为查询参数形式
-- 后端：FastAPI 单端口（5055）托管静态前端并兼容 Next 16 的 RSC 预取路径；同端口提供 `/config`
-- 桌面：`desktop_app.py` 负责进程生命周期、日志轮转、单实例 Mutex、关窗清理（taskkill 进程树）、WebView2 下载授权与持久化登录态
+## 桌面版与上游的差异
+
+- `OpenNotebook/app` 保留启动器、后台任务入口、更新器和便携数据目录设置。Windows 播客音频路径兼容盘符和本地文件 URI。
+- 前端由 Node.js 提供（127.0.0.1:8502），API 使用 5055，SurrealDB 使用 8000。关闭窗口后启动器负责清理进程。
+- 默认更新通道是 release。若需要继续跟进开发分支，请在 `OpenNotebook/.env` 设置 `OPEN_NOTEBOOK_UPDATE_CHANNEL=main`。应用内更新只替换便携包内的运行代码和依赖，不修改开发源码。
+- **升级已有安装前**，请关闭应用，备份整个 `OpenNotebook/data` 和 `.env`。启动时会自动迁移数据库，代码回滚不会还原数据库。已有安装须保留原加密密钥。
 
 ## 配置
 

@@ -41,12 +41,6 @@ class PasswordAuthMiddleware(BaseHTTPMiddleware):
         if request.url.path in self.excluded_paths:
             return await call_next(request)
 
-        # Static frontend and its assets live outside /api — only the data API
-        # is password-protected. (The UI itself contains no data; everything it
-        # renders comes from /api endpoints.)
-        if not request.url.path.startswith("/api"):
-            return await call_next(request)
-
         # Skip authentication for CORS preflight requests (OPTIONS)
         if request.method == "OPTIONS":
             return await call_next(request)

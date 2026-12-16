@@ -125,7 +125,7 @@ export default function SourcesPage() {
         case 'Enter':
           e.preventDefault()
           if (sources[selectedIndex]) {
-            router.push(`/sources/detail/?id=${sources[selectedIndex].id}`)
+            router.push(`/sources/${sources[selectedIndex].id}`)
           }
           break
         case 'Home':
@@ -258,7 +258,7 @@ export default function SourcesPage() {
 
   const handleRowClick = useCallback((index: number, sourceId: string) => {
     setSelectedIndex(index)
-    router.push(`/sources/detail/?id=${sourceId}`)
+    router.push(`/sources/${sourceId}`)
   }, [router])
 
   const handleDeleteClick = useCallback((e: React.MouseEvent, source: SourceListResponse) => {
@@ -335,8 +335,8 @@ export default function SourcesPage() {
               <col className="w-auto" />
               <col className="w-[140px]" />
               <col className="w-[140px]" />
-              <col className="w-[100px]" />
-              <col className="w-[100px]" />
+              <col className="w-[110px]" />
+              <col className="w-[130px]" />
               <col className="w-[100px]" />
             </colgroup>
             <thead className="sticky top-0 bg-background z-10">

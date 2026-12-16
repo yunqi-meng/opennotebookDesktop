@@ -24,3 +24,5 @@ __pycache__/
 *.log
 *.log.old
 .env
+
+OpenNotebook/.build-*/

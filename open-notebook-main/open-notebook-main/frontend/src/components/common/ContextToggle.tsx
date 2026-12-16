@@ -9,7 +9,7 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
-import { ContextMode } from '@/lib/types/notebook-context'
+import { ContextMode } from '@/app/(dashboard)/notebooks/[id]/page'
 import { useTranslation } from '@/lib/hooks/use-translation'
 
 interface ContextToggleProps {

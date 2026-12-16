@@ -44,9 +44,14 @@ class TestToRelativeAudioPath:
 
         assert to_relative_audio_path(uri) == "episodes/uuid-3/a.mp3"
 
-    def test_cwd_relative_path_under_root_becomes_relative(
-        self, tmp_path, monkeypatch
-    ):
+    def test_encoded_local_uri(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(
+            "open_notebook.podcasts.audio_paths.PODCASTS_FOLDER", str(tmp_path)
+        )
+        audio = tmp_path / "episodes" / "中文 audio.mp3"
+        assert to_relative_audio_path(audio.as_uri()) == "episodes/中文 audio.mp3"
+
+    def test_cwd_relative_path_under_root_becomes_relative(self, tmp_path, monkeypatch):
         """podcast-creator receives a CWD-relative output_dir when
         DATA_FOLDER is './data'; the helper must normalize either form."""
         root = tmp_path / "data" / "podcasts"

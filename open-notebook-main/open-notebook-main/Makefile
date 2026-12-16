@@ -1,7 +1,7 @@
 .PHONY: run frontend check ruff database lint api start-all stop-all status clean-cache worker worker-start worker-stop worker-restart
 .PHONY: docker-buildx-prepare docker-buildx-clean docker-buildx-reset
 .PHONY: docker-push docker-push-latest docker-release docker-build-local tag export-docs
-.PHONY: release-test release-stack release-stack-down
+.PHONY: release-test release-stack release-stack-restart release-stack-down
 
 # Get version from pyproject.toml
 VERSION := $(shell grep -m1 version pyproject.toml | cut -d'"' -f2)
@@ -59,6 +59,12 @@ release-test:
 release-stack:
 	@test -n "$(TAG)" || (echo "usage: make release-stack TAG=<tag> [DUMP=<dump.surql>]"; exit 1)
 	bash scripts/release-test/rc-stack.sh up "$(TAG)" $(DUMP)
+
+# Recreate the RC stack's containers and keep its data (database and uploads).
+# Usage: make release-stack-restart TAG=1.12.0 [RUNTIMES=1]
+release-stack-restart:
+	@test -n "$(TAG)" || (echo "usage: make release-stack-restart TAG=<tag> [RUNTIMES=1]"; exit 1)
+	bash scripts/release-test/rc-stack.sh restart "$(TAG)" $(if $(RUNTIMES),--with-runtimes)
 
 release-stack-down:
 	bash scripts/release-test/rc-stack.sh down "$(or $(TAG),unused)"
@@ -166,7 +172,7 @@ worker-start:
 
 worker-stop:
 	@echo "Stopping surreal-commands worker..."
-	pkill -f "surreal-commands-worker" || true
+	pkill -f "[s]urreal-commands-worker" || true
 
 worker-restart: worker-stop
 	@sleep 2
@@ -176,7 +182,7 @@ worker-restart: worker-stop
 start-all:
 	@echo "🚀 Starting Open Notebook (Database + API + Worker + Frontend)..."
 	@echo "📊 Starting SurrealDB..."
-	@docker compose -f docker-compose.dev.yml up -d surrealdb
+	@docker compose up -d surrealdb
 	@sleep 3
 	@echo "🔧 Starting API backend..."
 	@uv run run_api.py &
@@ -193,10 +199,10 @@ start-all:
 
 stop-all:
 	@echo "🛑 Stopping all Open Notebook services..."
-	@pkill -f "next dev" || true
-	@pkill -f "surreal-commands-worker" || true
-	@pkill -f "run_api.py" || true
-	@pkill -f "uvicorn api.main:app" || true
+	@pkill -f "[n]ext dev" || true
+	@pkill -f "[s]urreal-commands-worker" || true
+	@pkill -f "[r]un_api.py" || true
+	@pkill -f "[u]vicorn api.main:app" || true
 	@docker compose down
 	@echo "✅ All services stopped!"
 
@@ -205,11 +211,11 @@ status:
 	@echo "Database (SurrealDB):"
 	@docker compose ps surrealdb 2>/dev/null || echo "  ❌ Not running"
 	@echo "API Backend:"
-	@pgrep -f "run_api.py\|uvicorn api.main:app" >/dev/null && echo "  ✅ Running" || echo "  ❌ Not running"
+	@(pgrep -f "[r]un_api.py" >/dev/null || pgrep -f "[u]vicorn api.main:app" >/dev/null) && echo "  ✅ Running" || echo "  ❌ Not running"
 	@echo "Background Worker:"
-	@pgrep -f "surreal-commands-worker" >/dev/null && echo "  ✅ Running" || echo "  ❌ Not running"
+	@pgrep -f "[s]urreal-commands-worker" >/dev/null && echo "  ✅ Running" || echo "  ❌ Not running"
 	@echo "Next.js Frontend:"
-	@pgrep -f "next dev" >/dev/null && echo "  ✅ Running" || echo "  ❌ Not running"
+	@pgrep -f "[n]ext dev" >/dev/null && echo "  ✅ Running" || echo "  ❌ Not running"
 
 # === Documentation Export ===
 export-docs:

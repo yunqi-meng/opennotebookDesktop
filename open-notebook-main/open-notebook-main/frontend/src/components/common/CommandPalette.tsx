@@ -226,7 +226,7 @@ export function CommandPalette() {
               <CommandItem
                 key={notebook.id}
                 value={`notebook ${notebook.name} ${notebook.description || ''}`}
-                onSelect={() => handleNavigate(`/notebooks/detail/?id=${encodeURIComponent(notebook.id)}`)}
+                onSelect={() => handleNavigate(`/notebooks/${notebook.id}`)}
               >
                 <Book className="h-4 w-4" />
                 <span>{notebook.name}</span>

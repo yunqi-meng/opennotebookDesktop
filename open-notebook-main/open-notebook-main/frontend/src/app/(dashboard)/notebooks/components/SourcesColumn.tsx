@@ -19,13 +19,15 @@ import { SourceCard } from '@/components/sources/SourceCard'
 import { useDeleteSource, useRetrySource, useRemoveSourceFromNotebook } from '@/lib/hooks/use-sources'
 import { ConfirmDialog } from '@/components/common/ConfirmDialog'
 import { useModalManager } from '@/lib/hooks/use-modal-manager'
-import { ContextMode } from '@/lib/types/notebook-context'
+import { ContextMode } from '../[id]/page'
 import type { SourceBulkAction } from '@/lib/utils/source-context'
 import { CollapsibleColumn, createCollapseButton } from '@/components/notebooks/CollapsibleColumn'
 import { useNotebookColumnsStore } from '@/lib/stores/notebook-columns-store'
 import { useTranslation } from '@/lib/hooks/use-translation'
 
 interface SourcesColumnProps {
+  /** False on the mobile tabs: the desktop collapse preference does not apply there. */
+  collapsible?: boolean
   sources?: SourceListResponse[]
   isLoading: boolean
   notebookId: string
@@ -51,6 +53,7 @@ export function SourcesColumn({
   hasNextPage,
   isFetchingNextPage,
   fetchNextPage,
+  collapsible = true,
 }: SourcesColumnProps) {
   const { t } = useTranslation()
   const [dropdownOpen, setDropdownOpen] = useState(false)
@@ -67,7 +70,8 @@ export function SourcesColumn({
   const removeFromNotebook = useRemoveSourceFromNotebook()
 
   // Collapsible column state
-  const { sourcesCollapsed, toggleSources } = useNotebookColumnsStore()
+  const { sourcesCollapsed: storedSourcesCollapsed, toggleSources } = useNotebookColumnsStore()
+  const sourcesCollapsed = collapsible && storedSourcesCollapsed
   const collapseButton = useMemo(
     () => createCollapseButton(toggleSources, t('navigation.sources')),
     [toggleSources, t('navigation.sources')]
@@ -187,7 +191,7 @@ export function SourcesColumn({
                 )}
                 <DropdownMenu open={dropdownOpen} onOpenChange={setDropdownOpen}>
                   <DropdownMenuTrigger asChild>
-                    <Button size="sm">
+                    <Button size="sm" className="shrink-0 whitespace-nowrap">
                       <Plus className="h-4 w-4 mr-2" />
                       {t('sources.addSource')}
                       <ChevronDown className="h-4 w-4 ml-2" />
@@ -233,7 +237,7 @@ export function SourcesColumn({
                     onRemoveFromNotebook={handleRemoveFromNotebook}
                     onRefresh={onRefresh}
                     showRemoveFromNotebook={true}
-                    contextMode={contextSelections?.[source.id]}
+                    contextMode={contextSelections?.[source.id] ?? 'off'}
                     onContextModeChange={onContextModeChange
                       ? (mode) => onContextModeChange(source.id, mode)
                       : undefined

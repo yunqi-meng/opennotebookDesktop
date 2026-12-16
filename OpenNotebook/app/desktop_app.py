@@ -13,7 +13,6 @@ Layout assumptions:
     <root>/app/desktop_app.py
     <root>/runtime/{python,python/pythonw.exe,surreal.exe,ffmpeg.exe,node}
     <root>/runtime/frontend   (Next.js standalone build; updater-managed)
-    <root>/web                (legacy static UI, kept only as a fallback)
     <root>/data               (database, uploads, podcasts, logs, updates)
     <root>/.env               (optional)
 """
@@ -291,13 +290,16 @@ def rotate_logs(max_bytes: int = 1_000_000) -> None:
 
 def start_services(stop_on_failure: bool = True):
     """Start SurrealDB -> API -> worker -> frontend. Returns running procs."""
+    for component in (SURREAL_EXE, PYTHONW, NODE_EXE, FRONTEND_DIR / "server.js"):
+        if not component.is_file():
+            raise RuntimeError(f"缺少运行组件 {component}，请重新组装便携包。")
     db_dir = DATA / "surreal"
     db_dir.mkdir(parents=True, exist_ok=True)
     db_path = "rocksdb://" + (str(db_dir / "open_notebook.db").replace("\\", "/"))
     surreal_proc = spawn(
         "surreal.log",
         SURREAL_EXE,
-        ["start", "--log", "warning",
+        ["start", "--bind", f"{HOST}:{DB_PORT}", "--log", "warning",
          "--user", os.environ["SURREAL_USER"],
          "--pass", os.environ["SURREAL_PASSWORD"],
          db_path],
@@ -333,41 +335,34 @@ def start_services(stop_on_failure: bool = True):
         cwd=APP_DIR,
     )
 
-    frontend_proc = None
-    if (FRONTEND_DIR / "server.js").is_file() and NODE_EXE.is_file():
-        frontend_proc = spawn(
-            "frontend.log",
-            NODE_EXE,
-            ["server.js"],
-            cwd=FRONTEND_DIR,
-            extra_env={
-                "PORT": str(FRONTEND_PORT),
-                "HOSTNAME": HOST,
-                "INTERNAL_API_URL": f"http://{HOST}:{API_PORT}",
-            },
+    frontend_proc = spawn(
+        "frontend.log",
+        NODE_EXE,
+        ["server.js"],
+        cwd=FRONTEND_DIR,
+        extra_env={
+            "PORT": str(FRONTEND_PORT),
+            "HOSTNAME": HOST,
+            "INTERNAL_API_URL": f"http://{HOST}:{API_PORT}",
+        },
+    )
+    # The frontend talks to the API through server-side rewrites; if it
+    # does not come up the window would show an error page.
+    if not wait_for_port(FRONTEND_PORT, 60):
+        if stop_on_failure:
+            kill_process(frontend_proc)
+            kill_process(worker_proc)
+            kill_process(api_proc)
+            kill_process(surreal_proc)
+        raise RuntimeError(
+            f"The frontend server failed to start within 60 seconds. See: {LOGS / 'frontend.log'}"
         )
-        # The frontend talks to the API through server-side rewrites; if it
-        # does not come up the window would show an error page.
-        if not wait_for_port(FRONTEND_PORT, 60):
-            if stop_on_failure:
-                kill_process(frontend_proc)
-                kill_process(worker_proc)
-                kill_process(api_proc)
-                kill_process(surreal_proc)
-            raise RuntimeError(
-                f"The frontend server failed to start within 60 seconds. See: {LOGS / 'frontend.log'}"
-            )
 
     _procs["surreal"] = surreal_proc
     _procs["api"] = api_proc
     _procs["worker"] = worker_proc
     _procs["frontend"] = frontend_proc
     return surreal_proc, api_proc, worker_proc, frontend_proc
-
-
-def target_url() -> str:
-    """The standalone frontend when present, else the legacy static UI."""
-    return FRONTEND_URL if (FRONTEND_DIR / "server.js").is_file() else API_URL
 
 
 BOOT_HTML = """<!doctype html>
@@ -536,7 +531,7 @@ def _bootstrap(window, bridge: _Bridge) -> None:
             alert(f"{exc}")
             os._exit(1)
 
-    window.load_url(target_url())
+    window.load_url(FRONTEND_URL)
 
 
 def main() -> int:
@@ -554,7 +549,12 @@ def main() -> int:
 
     # If a previous instance owns the API port, just open the window against
     # it and do not manage any service lifecycle.
-    already_running = port_open(API_PORT)
+    already_running = port_open(API_PORT) and port_open(FRONTEND_PORT)
+    if not already_running:
+        for port in (DB_PORT, API_PORT, FRONTEND_PORT):
+            if port_open(port):
+                alert(f"本机端口 {port} 已被占用，请关闭占用该端口的程序后重试。")
+                return 1
 
     import webview
 
@@ -577,7 +577,7 @@ def main() -> int:
 
     if already_running:
         window = webview.create_window(
-            WINDOW_TITLE, target_url(),
+            WINDOW_TITLE, FRONTEND_URL,
             width=1440, height=900, min_size=(1024, 700), text_select=True,
         )
         window.events.closed += lambda: os._exit(0)

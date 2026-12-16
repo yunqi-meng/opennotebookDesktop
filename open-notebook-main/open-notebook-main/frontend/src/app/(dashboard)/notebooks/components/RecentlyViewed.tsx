@@ -24,10 +24,10 @@ interface RecentlyViewedProps {
 
 function getItemHref(item: RecentlyViewedResponse) {
   if (item.type === 'notebook') {
-    return `/notebooks/detail/?id=${encodeURIComponent(item.id)}`
+    return `/notebooks/${encodeURIComponent(item.id)}`
   }
 
-  return `/sources/detail/?id=${encodeURIComponent(item.id)}`
+  return `/sources/${item.id}`
 }
 
 function formatViewedAt(value: string, locale: Locale) {

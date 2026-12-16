@@ -5,14 +5,14 @@ Updates the portable install directly from the upstream repository
 
   backend   - fresh Python source (open_notebook / api / commands / prompts)
               downloaded from GitHub, plus a dependency sync via pip using
-              the exact pins from the upstream uv.lock, plus one small
-              anchored patch (portable data folder).
+              the exact pins from the upstream uv.lock, plus portable data
+              and Windows file URI compatibility patches.
   frontend  - built locally with the bundled portable Node.js from the
               upstream Next.js sources (output: "standalone") and served by
               the desktop shell on port 8502, exactly like the official
               Docker deployment. The frontend sources need NO patches: the
               portable static-export fork of the web UI is retired by this
-              updater (the old web\\ folder stays as a boot fallback only).
+              updater.
 
 Update channels (OPEN_NOTEBOOK_UPDATE_CHANNEL in .env):
   release - official GitHub releases (default, stable)
@@ -93,7 +93,7 @@ UPSTREAM_APP_ITEMS = [
     "uv.lock",
 ]
 
-# The one portable patch that must survive every update: keep user data in
+# The required portable patch: keep user data in
 # the portable data\\ folder even though the API process runs with cwd=app.
 # If upstream moves this line, staging fails loudly instead of silently
 # pointing the app at the wrong data folder.
@@ -298,14 +298,17 @@ def _check_main(current: str) -> dict | None:
         head = _http_get_json(API_MAIN_HEAD)
     except Exception:
         return None
-    sha = (head.get("sha") or "")[:12]
+    commit = head.get("sha") or ""
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        return None
+    sha = commit[:12]
     date = (head.get("commit", {}).get("committer", {}).get("date") or "")[:10]
     return {
         "available": bool(sha) and sha != _current_sha(),
         "channel": "main",
         "current": current,
         "target": f"main@{sha[:7] if sha else '?'}",
-        "ref": "main",
+        "ref": commit,
         "sha": sha,
         "date": date,
         "url": f"https://github.com/{REPO}/commits/main",
@@ -318,10 +321,15 @@ def _check_main(current: str) -> dict | None:
 
 
 def _source_zip_url(ref: str, kind: str) -> str:
-    return f"{CODELOAD_BASE}/{ 'tags' if kind == 'release' else 'heads' }/{ref}"
+    if kind == "release":
+        return f"{CODELOAD_BASE}/refs/tags/{ref}"
+    # Build the exact commit we offered, even if main moved during the prompt.
+    if not re.fullmatch(r"[0-9a-f]{40}", ref):
+        raise ValueError("Expected the full upstream commit SHA")
+    return f"{CODELOAD_BASE}/{ref}"
 
 
-CODELOAD_BASE = f"https://codeload.github.com/{REPO}/zip/refs"
+CODELOAD_BASE = f"https://codeload.github.com/{REPO}/zip"
 
 
 def _unpack_source(zip_path: Path, dest: Path) -> Path:
@@ -450,6 +458,29 @@ def _apply_patch(staged_app: Path, patch: dict, log) -> None:
     log(f"  已打补丁:{patch['file']}")
 
 
+def _patch_audio_uris(staged_app: Path, log) -> None:
+    """Adapt only the known legacy file URI parser, leaving new implementations alone."""
+    path = staged_app / "open_notebook/podcasts/audio_paths.py"
+    if not path.is_file():
+        return
+    text = path.read_text(encoding="utf-8")
+    old = "        raw = unquote(urlparse(raw).path)"
+    if old not in text or "from urllib.parse import unquote, urlparse" not in text:
+        return
+    text = text.replace("from urllib.parse import unquote, urlparse",
+                        "from urllib.request import url2pathname")
+    text = text.replace(old, r"""        # Accept both file:///C:/... and the legacy file://C:\... form.
+        # Reject remote authorities before attempting filesystem access.
+        local = raw.removeprefix("file://")
+        if not local.startswith("/") and not (os.name == "nt" and Path(local).drive.endswith(":")):
+            raise ValueError("Expected a local file URI")
+        raw = url2pathname(local)
+        if raw.startswith(("//", "\\\\")):
+            raise ValueError("Expected a local file URI")""")
+    path.write_text(text, encoding="utf-8")
+    log("  已适配 Windows 播客文件路径")
+
+
 def _across_sources(what: str, args: list[str], log, timeout: int = 3600) -> None:
     """Run a pip command, retrying across well-known indexes.
 
@@ -511,6 +542,7 @@ def _node_env() -> dict:
     env = os.environ.copy()
     env["PATH"] = str(NODE_DIR) + os.pathsep + env.get("PATH", "")
     env["NEXT_TELEMETRY_DISABLED"] = "1"
+    env["INTERNAL_API_URL"] = "http://127.0.0.1:5055"
     env["npm_config_update_notifier"] = "false"
     env["npm_config_cache"] = str(NPM_CACHE)
     registry = os.environ.get("NPM_REGISTRY", "").strip()
@@ -584,6 +616,7 @@ def stage_update(info: dict, log) -> None:
         else:
             shutil.copy2(s, staged_app / item)
     _apply_patch(staged_app, PATCH_DATA_FOLDER, log)
+    _patch_audio_uris(staged_app, log)
 
     log("从 uv.lock 生成本平台依赖清单…")
     lock_lines, fallback_deps = _lock_requirements(src / "uv.lock", src / "pyproject.toml")
@@ -1007,7 +1040,7 @@ def _cli() -> int:
         print(f"当前版本: {read_version()}")
         print(f"更新通道: {channel()}")
         print(f"待应用更新: {'有 → ' + PENDING.as_posix() if PENDING.is_dir() else '无'}")
-        print(f"前端模式: {'standalone (8502)' if (FRONTEND_DIR / 'server.js').is_file() else 'legacy web (5055)'}")
+        print(f"前端模式: {'standalone (8502)' if (FRONTEND_DIR / 'server.js').is_file() else '未安装，请重新组装 runtime'}")
         return 0
     if action == "check":
         info = check(force=True)

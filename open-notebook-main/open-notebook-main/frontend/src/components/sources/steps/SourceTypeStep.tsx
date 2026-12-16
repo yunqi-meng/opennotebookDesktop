@@ -250,7 +250,7 @@ export function SourceTypeStep({ control, register, setValue, errors, urlValidat
                         type="file"
                         multiple
                         {...register('file')}
-                        accept=".pdf,.doc,.docx,.pptx,.ppt,.xlsx,.xls,.txt,.md,.epub,.mp4,.avi,.mov,.wmv,.mp3,.wav,.m4a,.aac,.jpg,.jpeg,.png,.tiff,.zip,.tar,.gz,.html"
+                        accept=".pdf,.doc,.docx,.pptx,.ppt,.xlsx,.xls,.odt,.ods,.odp,.txt,.md,.epub,.mp4,.avi,.mov,.wmv,.mp3,.wav,.m4a,.aac,.jpg,.jpeg,.png,.tiff,.html,.htm"
                       />
                       <p className="text-xs text-muted-foreground mt-1">
                         {t('sources.selectMultipleFilesHint')}
@@ -309,7 +309,7 @@ export function SourceTypeStep({ control, register, setValue, errors, urlValidat
           )}
         />
         {errors.type && (
-          <p className="text-sm text-destructive mt-1">{errors.type.message}</p>
+          <p className="text-sm text-destructive mt-1">{t(errors.type.message ?? '')}</p>
         )}
       </FormSection>
 
@@ -330,7 +330,7 @@ export function SourceTypeStep({ control, register, setValue, errors, urlValidat
             autoComplete="off"
           />
           {errors.title && (
-            <p className="text-sm text-destructive mt-1">{errors.title.message}</p>
+            <p className="text-sm text-destructive mt-1">{t(errors.title.message ?? '')}</p>
           )}
         </FormSection>
       )}

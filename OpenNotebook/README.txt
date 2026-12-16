@@ -9,8 +9,8 @@ RUN
 Double-click "OpenNotebook.exe".
   - No console window, no command prompt flash.
   - The Open Notebook window appears after services start:
-    SurrealDB -> API (first run runs DB migrations) -> background worker.
-  - In Task Manager the app processes are all named "OpenNotebook.exe".
+    SurrealDB -> API (first run runs DB migrations) -> background worker -> Next.js.
+  - In Task Manager the Python processes appear as "OpenNotebook.exe".
   - Close the window to shut everything down. Nothing keeps running.
   - Single instance: launching again while it is running just brings the
     existing window to the foreground (a second window is not opened).
@@ -45,8 +45,7 @@ FOLDERS
                       pywebview (do not modify)
 - app\               application code + desktop_app.py launcher
                       updater.py = the in-app updater (do not modify)
-- web\               LEGACY static UI - only used if runtime\frontend is
-                      missing; the current UI is served on port 8502
+- web\               Legacy static files, unused by the current UI.
 - data\              ALL your data: database, uploads, podcasts, window
                       profile, logs, downloaded updates, update backups.
                       Back up this folder to back up everything.
@@ -60,8 +59,8 @@ download the source, sync Python dependencies (pinned to the upstream
 uv.lock) and rebuild the frontend with the bundled Node.js - a few minutes
 on first run. The update is applied immediately after staging and the app
 starts on the new version; if a service then fails its health check, the
-previous version is restored automatically. Your data\ folder is never
-touched by an update.
+previous version is restored automatically. Back up data\ and .env before upgrading. Code rollback
+does not reverse database migrations.
 
 - Update channel: .env  OPEN_NOTEBOOK_UPDATE_CHANNEL=release (default) | main
 - Check frequency: .env  OPEN_NOTEBOOK_UPDATE_CHECK=daily (default) | always | off
@@ -84,5 +83,6 @@ Check data\logs\ (surreal.log / api.log / worker.log).
 
 PORTS (localhost only, active while the window is open)
 --------------------------------------------------------
-- 5055  API + UI
+- 8502  Next.js UI
+- 5055  API
 - 8000  SurrealDB

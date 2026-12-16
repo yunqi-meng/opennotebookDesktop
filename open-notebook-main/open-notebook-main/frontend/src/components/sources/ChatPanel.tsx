@@ -7,7 +7,7 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
-import { Bot, User, Send, Loader2, FileText, Lightbulb, StickyNote, Clock } from 'lucide-react'
+import { Bot, User, Send, Square, Loader2, FileText, Lightbulb, StickyNote, Clock } from 'lucide-react'
 import { MarkdownRenderer } from '@/components/ui/markdown-renderer'
 import {
   SourceChatMessage,
@@ -22,6 +22,7 @@ import { convertReferencesToCompactMarkdown, createCompactReferenceLinkComponent
 import { useModalManager } from '@/lib/hooks/use-modal-manager'
 import { toast } from 'sonner'
 import { useTranslation } from '@/lib/hooks/use-translation'
+import { useModelDefaults } from '@/lib/hooks/use-models'
 
 interface NotebookContextStats {
   sourcesInsights: number
@@ -35,7 +36,10 @@ interface ChatPanelProps {
   messages: SourceChatMessage[]
   isStreaming: boolean
   contextIndicators: SourceChatContextIndicator | null
-  onSendMessage: (message: string, modelOverride?: string) => void
+  // Resolves to false when the send failed
+  onSendMessage: (message: string, modelOverride?: string) => Promise<boolean>
+  /** Stops the in-flight answer; renders a Stop control when provided. */
+  onStop?: () => void
   modelOverride?: string
   onModelChange?: (model?: string) => void
   // Session management props
@@ -60,6 +64,7 @@ export function ChatPanel({
   isStreaming,
   contextIndicators,
   onSendMessage,
+  onStop,
   modelOverride,
   onModelChange,
   sessions = [],
@@ -101,6 +106,11 @@ export function ChatPanel({
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [messages])
 
+  // While the model is still prefilling there is no answer bubble to show yet;
+  // once the first token lands the bubble itself is the progress indicator.
+  const awaitingFirstToken =
+    isStreaming && messages[messages.length - 1]?.type !== 'ai'
+
   return (
     <>
     <Card className="flex flex-col h-full flex-1 overflow-hidden">
@@ -117,7 +127,8 @@ export function ChatPanel({
                 size="sm"
                 className="gap-2 text-muted-foreground"
                 onClick={() => setSessionManagerOpen(true)}
-                disabled={loadingSessions}
+                // Switching mid-reply would show the old session's messages (#1391)
+                disabled={loadingSessions || isStreaming}
               >
                 <Clock className="h-4 w-4" />
                 <span className="text-xs">{t('chat.sessions')}</span>
@@ -148,7 +159,7 @@ export function ChatPanel({
               <div className="text-center text-muted-foreground py-8">
                 <Bot className="h-12 w-12 mx-auto mb-4 opacity-50" />
                 <p className="text-sm">
-                  {t('chat.startConversation', { type: contextType === 'source' ? t('navigation.sources') : t('common.notebook') })}
+                  {contextType === 'source' ? t('chat.startConversationSource') : t('chat.startConversationNotebook')}
                 </p>
                 <p className="text-xs mt-2">{t('chat.askQuestions')}</p>
               </div>
@@ -162,7 +173,7 @@ export function ChatPanel({
                 />
               ))
             )}
-            {isStreaming && (
+            {awaitingFirstToken && (
               <div className="flex gap-3 justify-start">
                 <div className="flex-shrink-0">
                   <div className="h-8 w-8 rounded-full bg-teal-tint flex items-center justify-center">
@@ -185,7 +196,7 @@ export function ChatPanel({
               {contextIndicators.sources?.length > 0 && (
                 <Badge variant="outline" className="gap-1">
                   <FileText className="h-3 w-3" />
-                  {contextIndicators.sources.length} {t('navigation.sources')}
+                  {t('chat.sourcesCount', { count: contextIndicators.sources.length })}
                 </Badge>
               )}
               {contextIndicators.insights?.length > 0 && (
@@ -218,6 +229,7 @@ export function ChatPanel({
         {/* Input Area */}
         <ChatComposer
           onSendMessage={onSendMessage}
+          onStop={onStop}
           isStreaming={isStreaming}
           modelOverride={modelOverride}
           onModelChange={onModelChange}
@@ -232,7 +244,9 @@ export function ChatPanel({
 // Composer owns the input state so keystrokes (including IME composition) only
 // re-render this small component instead of the whole message history.
 interface ChatComposerProps {
-  onSendMessage: (message: string, modelOverride?: string) => void
+  onSendMessage: (message: string, modelOverride?: string) => Promise<boolean>
+  /** Stops the in-flight answer; renders a Stop control when provided. */
+  onStop?: () => void
   isStreaming: boolean
   modelOverride?: string
   onModelChange?: (model?: string) => void
@@ -240,6 +254,7 @@ interface ChatComposerProps {
 
 function ChatComposer({
   onSendMessage,
+  onStop,
   isStreaming,
   modelOverride,
   onModelChange
@@ -248,10 +263,23 @@ function ChatComposer({
   const chatInputId = useId()
   const [input, setInput] = useState('')
 
-  const handleSend = () => {
-    if (input.trim() && !isStreaming) {
-      onSendMessage(input.trim(), modelOverride)
+  // Without a default chat model or a per-session override the request can
+  // only fail, so don't offer it (Ask does the same). Unknown while loading.
+  const { data: modelDefaults } = useModelDefaults()
+  const noChatModel = !modelOverride && !!modelDefaults && !modelDefaults.default_chat_model
+
+  const handleSend = async () => {
+    const message = input.trim()
+    // While a turn streams the Enter press is ignored, not queued: the draft
+    // stays in the box and the user presses Enter again once the turn ends.
+    if (message && !isStreaming && !noChatModel) {
       setInput('')
+      // Give the text back if the send failed, so it isn't lost (#1391),
+      // unless something new was typed while it was pending
+      const sent = await onSendMessage(message, modelOverride)
+      if (!sent) {
+        setInput(currentInput => currentInput || message)
+      }
     }
   }
 
@@ -284,6 +312,10 @@ function ChatComposer({
         </div>
       )}
 
+      {noChatModel && (
+        <p className="text-xs text-muted-foreground" role="status">{t('chat.noChatModel')}</p>
+      )}
+
       <div className="flex gap-2 items-end min-w-0">
         <Textarea
           id={chatInputId}
@@ -293,22 +325,37 @@ function ChatComposer({
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={handleKeyDown}
           placeholder={`${t('chat.sendPlaceholder')} (${t('chat.pressToSend', { key: keyHint })})`}
-          disabled={isStreaming}
+          // Left editable while streaming so the next question can be typed
+          // ahead; `handleSend` ignores the send until the turn ends.
           className="flex-1 min-h-[40px] max-h-[100px] resize-none py-2 px-3 min-w-0"
           rows={1}
         />
-        <Button
-          onClick={handleSend}
-          disabled={!input.trim() || isStreaming}
-          size="icon"
-          className="h-[40px] w-[40px] flex-shrink-0"
-        >
-          {isStreaming ? (
-            <Loader2 className="h-4 w-4 animate-spin" />
-          ) : (
-            <Send className="h-4 w-4" />
-          )}
-        </Button>
+        {isStreaming && onStop ? (
+          <Button
+            onClick={onStop}
+            size="icon"
+            variant="outline"
+            className="h-[40px] w-[40px] flex-shrink-0"
+            aria-label={t('chat.stop')}
+            title={t('chat.stop')}
+          >
+            <Square className="h-4 w-4 fill-current" />
+          </Button>
+        ) : (
+          <Button
+            onClick={handleSend}
+            disabled={!input.trim() || isStreaming || noChatModel}
+            size="icon"
+            className="h-[40px] w-[40px] flex-shrink-0"
+            aria-label={t('chat.send')}
+          >
+            {isStreaming ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Send className="h-4 w-4" />
+            )}
+          </Button>
+        )}
       </div>
     </div>
   )
@@ -340,7 +387,7 @@ const ChatMessage = memo(function ChatMessage({
           </div>
         </div>
       )}
-      <div className="flex flex-col gap-2 max-w-[80%]">
+      <div className="flex flex-col gap-2 max-w-[80%] min-w-0">
         <div
           className={`rounded-lg px-4 py-2 border ${
             message.type === 'human'

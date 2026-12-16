@@ -28,7 +28,7 @@ export function SourceDialog({ open, onOpenChange, sourceId }: SourceDialogProps
   const handleChatClick = () => {
     if (sourceIdWithPrefix) {
       onOpenChange(false)
-      router.push(`/sources/detail/?id=${encodeURIComponent(sourceIdWithPrefix)}`)
+      router.push(`/sources/${sourceIdWithPrefix}`)
     }
   }
 

@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useCallback } from 'react'
 import { NoteResponse } from '@/lib/types/api'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -16,17 +16,22 @@ import { EmptyState } from '@/components/common/EmptyState'
 import { Badge } from '@/components/ui/badge'
 import { NoteEditorDialog } from './NoteEditorDialog'
 import { getDateLocale } from '@/lib/utils/date-locale'
+import { cn } from '@/lib/utils'
 import { formatDistanceToNow } from 'date-fns'
 import { ContextToggle } from '@/components/common/ContextToggle'
-import type { NoteContextMode } from '@/lib/types/notebook-context'
+import type { NoteContextMode } from '../[id]/page'
 import type { NoteContextDefault } from '@/lib/utils/source-context'
 import { useDeleteNote } from '@/lib/hooks/use-notes'
 import { ConfirmDialog } from '@/components/common/ConfirmDialog'
 import { CollapsibleColumn, createCollapseButton } from '@/components/notebooks/CollapsibleColumn'
 import { useNotebookColumnsStore } from '@/lib/stores/notebook-columns-store'
 import { useTranslation } from '@/lib/hooks/use-translation'
+import { compactReferenceMarkers, citationTypeLabel, type ReferenceType } from '@/lib/utils/source-references'
+import { useModalManager } from '@/lib/hooks/use-modal-manager'
 
 interface NotesColumnProps {
+  /** False on the mobile tabs: the desktop collapse preference does not apply there. */
+  collapsible?: boolean
   notes?: NoteResponse[]
   isLoading: boolean
   notebookId: string
@@ -41,7 +46,8 @@ export function NotesColumn({
   notebookId,
   contextSelections,
   onContextModeChange,
-  onBulkContextModeChange
+  onBulkContextModeChange,
+  collapsible = true,
 }: NotesColumnProps) {
   const { t, language } = useTranslation()
   const [editorOpen, setEditorOpen] = useState(false)
@@ -50,9 +56,26 @@ export function NotesColumn({
   const [noteToDelete, setNoteToDelete] = useState<string | null>(null)
 
   const deleteNote = useDeleteNote()
+  const { openModal } = useModalManager()
+
+  // A citation clicked in the editor's preview opens the referenced source,
+  // note or insight, with the same type mapping the chat uses. This instance
+  // of the dialog is opened from local state, so it stays open when the
+  // reference modal appears on top of it and unsaved edits survive.
+  const handleReferenceClick = useCallback((type: ReferenceType, id: string) => {
+    openModal(type === 'source_insight' ? 'insight' : type, id)
+  }, [openModal])
+
+  // Card preview is plain text: the compact label follows the UI language,
+  // like the clickable label in the editor's preview.
+  const referenceLabel = useCallback(
+    (type: ReferenceType) => citationTypeLabel(type, t),
+    [t]
+  )
 
   // Collapsible column state
-  const { notesCollapsed, toggleNotes } = useNotebookColumnsStore()
+  const { notesCollapsed: storedNotesCollapsed, toggleNotes } = useNotebookColumnsStore()
+  const notesCollapsed = collapsible && storedNotesCollapsed
   const notesLabel = t('common.notes')
   const collapseButton = useMemo(
     () => createCollapseButton(toggleNotes, notesLabel),
@@ -180,8 +203,9 @@ export function NotesColumn({
                             <Button
                               variant="ghost"
                               size="sm"
-                              className="h-8 w-8 p-0 opacity-0 group-hover:opacity-100 transition-opacity"
+                              className="h-8 w-8 p-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
                               onClick={(e) => e.stopPropagation()}
+                              aria-label={t('common.actions')}
                             >
                               <MoreVertical className="h-4 w-4" />
                             </Button>
@@ -202,13 +226,13 @@ export function NotesColumn({
                       </div>
                     </div>
 
-                    {note.title && (
-                      <h4 className="text-sm font-medium mb-2 break-all">{note.title}</h4>
-                    )}
+                    <h4 className={cn('text-sm font-medium mb-2 break-all', !note.title && 'text-muted-foreground')}>
+                      {note.title || t('sources.untitledNote')}
+                    </h4>
 
                     {note.content && (
                       <p className="text-sm text-muted-foreground line-clamp-3 break-all">
-                        {note.content}
+                        {compactReferenceMarkers(note.content, referenceLabel)}
                       </p>
                     )}
                   </div>
@@ -229,6 +253,7 @@ export function NotesColumn({
         }}
         notebookId={notebookId}
         note={editingNote}
+        onReferenceClick={handleReferenceClick}
       />
 
       <ConfirmDialog

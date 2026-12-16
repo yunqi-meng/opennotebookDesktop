@@ -1,11 +1,11 @@
 import { afterEach, describe, it, expect, vi } from 'vitest'
-import { act, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import MarkdownPreview from '@uiw/react-markdown-preview'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { useThemeStore } from '@/lib/stores/theme-store'
-import { MarkdownEditor, PREVIEW_OPTIONS } from './markdown-editor'
+import { MarkdownEditor, PREVIEW_OPTIONS, createPreviewOptions } from './markdown-editor'
 
 vi.mock('next/dynamic', () => ({
   default: () =>
@@ -168,6 +168,37 @@ describe('MarkdownEditor preview sanitization', () => {
     expect(container.querySelector('.katex-mathml math')).not.toBeNull()
   })
 
+  describe('KATEX_OPTIONS unknownSymbol suppression', () => {
+    // KaTeX's default strict mode warns on every Unicode character outside
+    // its symbol table. AI-generated content routinely has one inside a
+    // legitimate single-dollar math span (this project's prompts steer
+    // models to emit inline math as $...$) - e.g. an en-dash in a price
+    // range. That specific warning is intentionally suppressed; every other
+    // strict warning is not, so a future edit that widens the ignore list
+    // (or removes it) shows up here instead of silently regressing.
+    afterEach(() => {
+      vi.restoreAllMocks()
+    })
+
+    it('does not warn on the em/en-dash-in-price-range pattern that motivated this fix', () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      renderPreview('Price range: $5 – $10')
+      const unknownSymbolWarnings = warn.mock.calls.filter(([msg]) =>
+        typeof msg === 'string' && msg.includes('[unknownSymbol]')
+      )
+      expect(unknownSymbolWarnings).toHaveLength(0)
+    })
+
+    it('still warns on a different strict violation (comment with no terminating newline)', () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      renderPreview('Still checked: $x^2 %comment$')
+      const commentWarnings = warn.mock.calls.filter(([msg]) =>
+        typeof msg === 'string' && msg.includes('[commentAtEnd]')
+      )
+      expect(commentWarnings.length).toBeGreaterThan(0)
+    })
+  })
+
   it('still syntax-highlights fenced code blocks', () => {
     const { container } = renderPreview('```python\ndef hello():\n    return 42\n```')
     expect(container.querySelectorAll('span[class*="token"]').length).toBeGreaterThan(0)
@@ -192,5 +223,74 @@ describe('MarkdownEditor preview sanitization', () => {
     expect(container.querySelector('table')).not.toBeNull()
     expect(container.querySelectorAll('input[type="checkbox"]').length).toBe(2)
     expect(container.querySelector('a')?.getAttribute('href')).toBe('https://example.com')
+  })
+
+  it('bolds CJK text when ** sits between punctuation and a CJK letter', () => {
+    const { container } = renderPreview('**요일(일)**입니다 **注意：**请先备份数据。')
+    expect([...container.querySelectorAll('strong')].map((node) => node.textContent)).toEqual([
+      '요일(일)',
+      '注意：',
+    ])
+  })
+})
+
+describe('MarkdownEditor preview citations', () => {
+  // The maintainer's condition for the remark-plugin route: the links the
+  // plugin generates must survive rehypeSanitize. This renders through the
+  // real preview pipeline (`PREVIEW_OPTIONS`, sanitize included) and reads the
+  // href out of the DOM, so a schema change that drops relative links fails
+  // here instead of silently rendering inert text.
+  it('keeps the generated #ref- link through rehype-sanitize', () => {
+    const { container } = renderPreview('Taken from [source:abc123].')
+
+    const link = container.querySelector('a')
+    expect(link?.getAttribute('href')).toBe('#ref-source-abc123')
+    expect(link?.textContent).toBe('[source]')
+  })
+
+  it('turns a sanitized citation into a clickable target with a handler', () => {
+    const onReferenceClick = vi.fn()
+    const options = createPreviewOptions(onReferenceClick)
+    const { container } = render(
+      <MarkdownPreview
+        source={'Taken from [source:abc123] and [source_insight:q1].'}
+        remarkPlugins={options.remarkPlugins}
+        rehypePlugins={options.rehypePlugins}
+        components={options.components}
+      />
+    )
+
+    const buttons = [...container.querySelectorAll('button')]
+    expect(buttons.map((button) => button.textContent)).toEqual(['[source]', '[insight]'])
+
+    fireEvent.click(buttons[1])
+    expect(onReferenceClick).toHaveBeenCalledWith('source_insight', 'q1')
+  })
+
+  it('renders a citation as an inert marker when the editor has no handler', () => {
+    const options = createPreviewOptions()
+    const { container } = render(
+      <MarkdownPreview
+        source={'Taken from [source:abc123].'}
+        remarkPlugins={options.remarkPlugins}
+        rehypePlugins={options.rehypePlugins}
+        components={options.components}
+      />
+    )
+
+    expect(container.querySelector('a')).toBeNull()
+    expect(container.textContent).toContain('[source]')
+  })
+
+  it('does not link citation markers inside a code block', () => {
+    const { container } = renderPreview('```\n[source:abc123]\n```')
+    expect(container.querySelector('a')).toBeNull()
+  })
+
+  it('still strips a javascript: URL from a citation-shaped link', () => {
+    const { container } = renderPreview('[source:abc](javascript:alert(1))')
+    const link = container.querySelector('a')
+    expect(link).not.toBeNull()
+    expect(link?.getAttribute('href') ?? '').not.toContain('javascript:')
   })
 })

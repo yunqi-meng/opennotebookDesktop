@@ -116,7 +116,12 @@ class TestResolveContainedAudioPath:
         )
         outside = tmp_path / "outside.mp3"
         outside.write_bytes(b"secret")
-        (root / "link.mp3").symlink_to(outside)
+        try:
+            (root / "link.mp3").symlink_to(outside)
+        except OSError as exc:
+            if getattr(exc, "winerror", None) == 1314:
+                pytest.skip("Windows requires permission to create symbolic links")
+            raise
 
         assert resolve_contained_audio_path("link.mp3") is None
 
@@ -132,9 +137,7 @@ class TestResolveContainedAudioPath:
 
     def test_real_podcasts_folder_resolves(self):
         """Sanity check against the real (non-monkeypatched) config constant."""
-        assert (
-            resolve_contained_audio_path("episodes/abc/out.mp3") is not None
-        )
+        assert resolve_contained_audio_path("episodes/abc/out.mp3") is not None
         assert resolve_contained_audio_path("../elsewhere.mp3") is None
 
 
